@@ -9,6 +9,7 @@ mod geoparquet;
 mod migrate;
 mod read;
 mod search;
+mod server;
 mod version;
 mod walk;
 mod write;
@@ -48,6 +49,9 @@ fn rustac(py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(walk::walk, m)?)?;
     m.add_function(wrap_pyfunction!(write::write, m)?)?;
     m.add_function(wrap_pyfunction!(write::write_sync, m)?)?;
+    m.add_function(wrap_pyfunction!(server::asgi_app, m)?)?;
+    m.add_function(wrap_pyfunction!(server::version, m)?)?;
+    m.add_class::<server::Server>()?;
 
     pyo3_object_store::register_store_module(py, m, "rustac", "store")?;
     pyo3_object_store::register_exceptions_module(py, m, "rustac", "exceptions")?;
