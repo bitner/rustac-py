@@ -1,6 +1,7 @@
 #![warn(unused_crate_dependencies)]
 
 mod arrow;
+mod asgi;
 mod cli;
 mod collection;
 mod duckdb;

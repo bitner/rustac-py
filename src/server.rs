@@ -1,4 +1,4 @@
-//! PyO3 bindings for stac-server-asgi.
+//! PyO3 bindings for ASGI server module.
 //!
 //! This module provides Python bindings for the ASGI adapter,
 //! allowing rustac to be used as a FastAPI mount.
@@ -9,7 +9,7 @@ use pyo3::{
 };
 use std::collections::HashMap;
 
-use stac_server_asgi::RustacAsgiApp;
+use crate::asgi::RustacAsgiApp;
 
 /// A Python-compatible wrapper around `RustacAsgiApp`.
 #[derive(Clone)]
@@ -25,7 +25,7 @@ impl Server {
             .cloned()
             .unwrap_or_else(|| "http://localhost:8000".to_string());
 
-        // Create a memory backend and API using stac-server-asgi's helper
+        // Create a memory backend and API using ASGI module helper
         let inner = RustacAsgiApp::new(&root_href)
             .map_err(|e| PyRuntimeError::new_err(format!("Failed to create ASGI app: {}", e)))?;
 

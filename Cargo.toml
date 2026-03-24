@@ -13,6 +13,8 @@ duckdb-bundled = ["stac-duckdb/bundled"]
 openssl-vendored = ["dep:openssl"]
 
 [dependencies]
+axum = "0.8"
+bytes = "1.7"
 clap = "4.5.59"
 duckdb = { git = "https://github.com/gadomski/duckdb-rs", branch = "arrow-v58", features = ["serde_json"] }
 futures-core = "0.3.32"
@@ -37,9 +39,10 @@ serde_json = { version = "1.0.149", features = ["preserve_order"] }
 stac = { git = "https://github.com/stac-utils/rustac", features = ["geoarrow", "geoparquet"] }
 stac-duckdb = { git = "https://github.com/stac-utils/rustac" }
 stac-io = { git = "https://github.com/stac-utils/rustac", features = ["store-all", "geoparquet"] }
-stac-server-asgi = { path = "../rustac/crates/asgi" }
+stac-server = { git = "https://github.com/stac-utils/rustac" }
 thiserror = "2.0.18"
 tokio = { version = "1.50.0", features = ["rt-multi-thread"] }
+tower = "0.5"
 tracing = "0.1.44"
 
 [build-dependencies]
