@@ -2465,6 +2465,7 @@ name = "libduckdb-sys"
 version = "1.4.4"
 source = "git+https://github.com/gadomski/duckdb-rs?branch=arrow-v58#6e74ebc0f489584f783ead5962b039e75b3f8462"
 dependencies = [
+ "cc",
  "flate2",
  "pkg-config",
  "reqwest 0.12.28",

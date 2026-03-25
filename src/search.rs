@@ -176,57 +176,6 @@ pub fn search_sync<'py>(
 }
 
 #[pyfunction]
-#[pyo3(signature = (href, *, intersects=None, ids=None, collections=None, max_items=None, limit=None, bbox=None, datetime=None, include=None, exclude=None, sortby=None, filter=None, query=None, use_duckdb=None, **kwargs))]
-#[allow(clippy::too_many_arguments)]
-pub fn search_bytes_sync<'py>(
-    py: Python<'py>,
-    href: String,
-    intersects: Option<StringOrDict>,
-    ids: Option<StringOrList>,
-    collections: Option<StringOrList>,
-    max_items: Option<usize>,
-    limit: Option<u64>,
-    bbox: Option<Vec<f64>>,
-    datetime: Option<String>,
-    include: Option<StringOrList>,
-    exclude: Option<StringOrList>,
-    sortby: Option<PySortby<'py>>,
-    filter: Option<StringOrDict>,
-    query: Option<Bound<'py, PyDict>>,
-    use_duckdb: Option<bool>,
-    kwargs: Option<Bound<'_, PyDict>>,
-) -> PyResult<Vec<u8>> {
-    let search = build(
-        intersects,
-        ids,
-        collections,
-        limit,
-        bbox,
-        datetime,
-        include,
-        exclude,
-        sortby,
-        filter,
-        query,
-        kwargs,
-    )?;
-    let use_duckdb = use_duckdb
-        .unwrap_or_else(|| matches!(Format::infer_from_href(&href), Some(Format::Geoparquet(_))));
-    let json_bytes = if use_duckdb {
-        let value = search_duckdb(href, search, max_items)?;
-        serde_json::to_vec(&value).map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?
-    } else {
-        py.detach(|| {
-            pyo3_async_runtimes::tokio::get_runtime().block_on(async {
-                let value = search_api(href, search, max_items).await?;
-                serde_json::to_vec(&value).map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
-            })
-        })?
-    };
-    Ok(json_bytes)
-}
-
-#[pyfunction]
 #[pyo3(signature = (outfile, href, *, intersects=None, ids=None, collections=None, max_items=None, limit=None, bbox=None, datetime=None, include=None, exclude=None, sortby=None, filter=None, query=None, format=None, parquet_compression=None, store=None, use_duckdb=None, **kwargs))]
 #[allow(clippy::too_many_arguments)]
 pub fn search_to<'py>(
