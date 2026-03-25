@@ -46,7 +46,7 @@ impl Server {
     fn dispatch(&self, scope_json: &str, receive_json: &str) -> PyResult<String> {
         let rt = tokio::runtime::Runtime::new()
             .map_err(|e| PyRuntimeError::new_err(format!("Failed to create runtime: {}", e)))?;
-        
+
         let events = rt.block_on(self.inner.dispatch_events_json(scope_json, receive_json))
             .map_err(|e| PyRuntimeError::new_err(format!("Dispatch error: {}", e)))?;
 

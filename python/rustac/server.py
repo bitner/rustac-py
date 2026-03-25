@@ -43,7 +43,7 @@ class RustacAsgiApp:
                 - root_href: Base URL for the API (default: http://localhost:8000)
         """
         self.config = config or {}
-        self._server = rustac.asgi_app(self.config)
+        self._server = rustac.Server(self.config)
 
     async def __call__(
         self,
@@ -66,21 +66,38 @@ class RustacAsgiApp:
             if event.get("type") == "http.request" and not event.get("more_body", False):
                 break
 
-        # Convert scope to JSON
-        scope_json = json.dumps(scope)
+        # Convert scope to JSON — only pass standard ASGI HTTP fields
+        # (Starlette scope contains non-serializable objects like app, router, etc.)
+        query_string = scope.get("query_string", b"")
+        if isinstance(query_string, bytes):
+            query_string = query_string.decode("utf-8")
+        scope_serializable = {
+            "type": scope.get("type", "http"),
+            "method": scope.get("method", "GET"),
+            "path": scope.get("path", "/"),
+            "query_string": query_string,
+            "headers": [
+                [
+                    k.decode("utf-8") if isinstance(k, bytes) else k,
+                    v.decode("utf-8") if isinstance(v, bytes) else v,
+                ]
+                for k, v in scope.get("headers", [])
+            ],
+        }
+        scope_json = json.dumps(scope_serializable)
 
         # Convert receive events to the format expected by Rust
         rust_receive = self._convert_receive_events(receive_events)
         receive_json = json.dumps(rust_receive)
 
-        # Call the Rust dispatch
-        response_json = await self._server.dispatch(scope_json, receive_json)
+        # Call the Rust dispatch (synchronous)
+        response_json = self._server.dispatch(scope_json, receive_json)
 
         # Parse response events
         response_events = json.loads(response_json)
 
-        # Send events to the ASGI client
-        for event in response_events:
+        # Send events to the ASGI client (converting from Rust format)
+        for event in self._convert_send_events(response_events):
             await send(event)
 
     def _convert_receive_events(self, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -99,6 +116,34 @@ class RustacAsgiApp:
                 })
             else:
                 # Pass through other event types
+                converted.append(event)
+        return converted
+
+    def _convert_send_events(self, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Convert Rust-format send events to standard ASGI format."""
+        converted = []
+        for event in events:
+            if "ResponseStart" in event:
+                data = event["ResponseStart"]
+                headers = [
+                    (k.encode("utf-8") if isinstance(k, str) else k,
+                     v.encode("utf-8") if isinstance(v, str) else v)
+                    for k, v in data.get("headers", [])
+                ]
+                converted.append({
+                    "type": "http.response.start",
+                    "status": data["status"],
+                    "headers": headers,
+                })
+            elif "ResponseBody" in event:
+                data = event["ResponseBody"]
+                body = data.get("body", [])
+                converted.append({
+                    "type": "http.response.body",
+                    "body": bytes(body) if isinstance(body, list) else body,
+                    "more_body": data.get("more_body", False),
+                })
+            else:
                 converted.append(event)
         return converted
 
