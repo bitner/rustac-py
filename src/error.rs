@@ -43,9 +43,6 @@ pub enum Error {
 
     #[error(transparent)]
     TokioTaskJon(#[from] tokio::task::JoinError),
-
-    #[error("stac-server error: {0}")]
-    StacServer(String),
 }
 
 impl From<pyo3::CastError<'_, '_>> for Error {
