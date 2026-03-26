@@ -2,38 +2,32 @@
 //!
 //! This module provides Python bindings for the ASGI adapter,
 //! allowing rustac to be used as a FastAPI mount.
+//!
+//! Uses `pyo3-async-runtimes` to dispatch requests as Python awaitables,
+//! releasing the GIL during all Rust async work.
 
 use pyo3::{
     exceptions::PyRuntimeError,
     prelude::*,
 };
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use crate::asgi::{BackendConfig, RustacAsgiApp};
 
 /// A Python-compatible wrapper around `RustacAsgiApp`.
 ///
-/// The Tokio runtime is stored in an `Arc` and reused for every `dispatch`
-/// call so that async primitives created during initialization (e.g. the
-/// bb8 DuckDB connection pool) remain on the same runtime and do not time out.
+/// Dispatch calls return Python awaitables via `pyo3_async_runtimes::tokio::future_into_py`,
+/// so the GIL is released for the duration of each Rust async operation.
+/// Initialization uses the same managed Tokio runtime to keep async primitives
+/// (e.g. the bb8 DuckDB connection pool) on a stable runtime.
 #[pyclass]
+#[derive(Clone)]
 pub struct Server {
     inner: RustacAsgiApp,
-    rt: Arc<tokio::runtime::Runtime>,
-}
-
-impl Clone for Server {
-    fn clone(&self) -> Self {
-        Self {
-            inner: self.inner.clone(),
-            rt: self.rt.clone(),
-        }
-    }
 }
 
 impl Server {
-    fn new(config: HashMap<String, String>) -> PyResult<Self> {
+    fn build(py: Python<'_>, config: HashMap<String, String>) -> PyResult<Self> {
         let root_href = config
             .get("root_href")
             .cloned()
@@ -44,38 +38,46 @@ impl Server {
             .cloned()
             .unwrap_or_else(|| "memory".to_string());
 
-        let rt = Arc::new(
-            tokio::runtime::Runtime::new()
-                .map_err(|e| PyRuntimeError::new_err(format!("Failed to create runtime: {}", e)))?,
-        );
-
-        let inner = rt.block_on(async {
-            match backend.as_str() {
-                "duckdb" => {
-                    let href = config
-                        .get("duckdb_href")
-                        .ok_or_else(|| PyRuntimeError::new_err("backend=duckdb requires duckdb_href"))?;
-                    RustacAsgiApp::with_backend(&root_href, BackendConfig::Duckdb { href: href.clone() })
+        // Release the GIL during async backend initialization so other threads
+        // can proceed. Uses the same Tokio runtime that future_into_py dispatches
+        // on, keeping all async state on one runtime.
+        let inner = py.detach(|| {
+            pyo3_async_runtimes::tokio::get_runtime().block_on(async {
+                match backend.as_str() {
+                    "duckdb" => {
+                        let href = config
+                            .get("duckdb_href")
+                            .ok_or_else(|| PyRuntimeError::new_err("backend=duckdb requires duckdb_href"))?;
+                        RustacAsgiApp::with_backend(
+                            &root_href,
+                            BackendConfig::Duckdb { href: href.clone() },
+                        )
                         .await
                         .map_err(|e| PyRuntimeError::new_err(format!("Failed to create ASGI app: {}", e)))
-                }
-                "pgstac" => {
-                    let connection_string = config
-                        .get("pgstac_connection_string")
-                        .ok_or_else(|| PyRuntimeError::new_err("backend=pgstac requires pgstac_connection_string"))?;
-                    RustacAsgiApp::with_backend(&root_href, BackendConfig::Pgstac { connection_string: connection_string.clone() })
+                    }
+                    "pgstac" => {
+                        let connection_string = config
+                            .get("pgstac_connection_string")
+                            .ok_or_else(|| PyRuntimeError::new_err("backend=pgstac requires pgstac_connection_string"))?;
+                        RustacAsgiApp::with_backend(
+                            &root_href,
+                            BackendConfig::Pgstac {
+                                connection_string: connection_string.clone(),
+                            },
+                        )
                         .await
                         .map_err(|e| PyRuntimeError::new_err(format!("Failed to create ASGI app: {}", e)))
+                    }
+                    _ => {
+                        RustacAsgiApp::with_backend(&root_href, BackendConfig::Memory)
+                            .await
+                            .map_err(|e| PyRuntimeError::new_err(format!("Failed to create ASGI app: {}", e)))
+                    }
                 }
-                "memory" | _ => {
-                    RustacAsgiApp::with_backend(&root_href, BackendConfig::Memory)
-                        .await
-                        .map_err(|e| PyRuntimeError::new_err(format!("Failed to create ASGI app: {}", e)))
-                }
-            }
+            })
         })?;
 
-        Ok(Self { inner, rt })
+        Ok(Self { inner })
     }
 }
 
@@ -83,17 +85,27 @@ impl Server {
 impl Server {
     #[new]
     #[pyo3(signature = (config = None))]
-    fn py_new(config: Option<HashMap<String, String>>) -> PyResult<Self> {
-        let config = config.unwrap_or_default();
-        Self::new(config)
+    fn py_new(py: Python<'_>, config: Option<HashMap<String, String>>) -> PyResult<Self> {
+        Self::build(py, config.unwrap_or_default())
     }
 
-    /// Dispatch an ASGI request and return the response as JSON string.
-    fn dispatch(&self, scope_json: &str, receive_json: &str) -> PyResult<String> {
-        let events = self.rt.block_on(self.inner.dispatch_events_json(scope_json, receive_json))
-            .map_err(|e| PyRuntimeError::new_err(format!("Dispatch error: {}", e)))?;
-
-        Ok(events)
+    /// Dispatch an ASGI request and return a Python awaitable.
+    ///
+    /// The awaitable resolves to `(status: int, headers_json: str, body: bytes)`.
+    /// The GIL is released for the full duration of the Rust async work.
+    fn dispatch_bytes<'py>(
+        &self,
+        py: Python<'py>,
+        scope_json: String,
+        body: Vec<u8>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let inner = self.inner.clone();
+        pyo3_async_runtimes::tokio::future_into_py(py, async move {
+            inner
+                .dispatch_raw(&scope_json, body)
+                .await
+                .map_err(|e| PyRuntimeError::new_err(e.to_string()))
+        })
     }
 
     /// Get the OpenAPI schema as a JSON string.
@@ -126,9 +138,8 @@ impl Server {
 /// This is the main entrypoint for Python code.
 #[pyfunction]
 #[pyo3(signature = (config = None))]
-pub fn asgi_app(config: Option<HashMap<String, String>>) -> PyResult<Server> {
-    let config = config.unwrap_or_default();
-    Server::new(config).map_err(|e| PyRuntimeError::new_err(e.to_string()))
+pub fn asgi_app(py: Python<'_>, config: Option<HashMap<String, String>>) -> PyResult<Server> {
+    Server::build(py, config.unwrap_or_default())
 }
 
 /// Returns the version of the stac-server-asgi crate.

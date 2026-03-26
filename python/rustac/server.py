@@ -20,7 +20,7 @@ Example:
 from __future__ import annotations
 
 import json
-from typing import Any, AsyncIterable
+from typing import Any
 
 import rustac
 
@@ -53,26 +53,29 @@ class RustacAsgiApp:
     ) -> None:
         """Handle an ASGI request.
 
-        Args:
-            scope: ASGI scope dictionary
-            receive: ASGI receive callable
-            send: ASGI send callable
+        Collects the request body as raw bytes, passes it with the serialized
+        scope to Rust via dispatch_bytes (a Python awaitable), and forwards
+        the response status/headers/body directly — no list-of-ints encoding.
+        The GIL is released for the duration of the Rust async work.
         """
-        # Collect receive events
-        receive_events = []
+        # Collect request body bytes directly
+        body_chunks: list[bytes] = []
         while True:
             event = await receive()
-            receive_events.append(event)
+            chunk = event.get("body", b"") or b""
+            if isinstance(chunk, str):
+                chunk = chunk.encode("utf-8")
+            body_chunks.append(chunk)
             if event.get("type") == "http.request" and not event.get("more_body", False):
                 break
+        body = b"".join(body_chunks)
 
-        # Convert scope to JSON — only pass standard ASGI HTTP fields
-        # (Starlette scope contains non-serializable objects like app, router, etc.)
+        # Serialize only the standard ASGI HTTP fields (Starlette scope contains
+        # non-serializable objects like the app reference, router, etc.)
         query_string = scope.get("query_string", b"")
         if isinstance(query_string, bytes):
             query_string = query_string.decode("utf-8")
-        scope_serializable = {
-            "type": scope.get("type", "http"),
+        scope_json = json.dumps({
             "method": scope.get("method", "GET"),
             "path": scope.get("path", "/"),
             "query_string": query_string,
@@ -83,69 +86,21 @@ class RustacAsgiApp:
                 ]
                 for k, v in scope.get("headers", [])
             ],
-        }
-        scope_json = json.dumps(scope_serializable)
+        })
 
-        # Convert receive events to the format expected by Rust
-        rust_receive = self._convert_receive_events(receive_events)
-        receive_json = json.dumps(rust_receive)
+        # Dispatch to Rust — returns (status: int, headers_json: str, body: bytes).
+        # The GIL is released for the duration of the Rust async work.
+        status, headers_json, resp_body = await self._server.dispatch_bytes(scope_json, body)
 
-        # Call the Rust dispatch (synchronous)
-        response_json = self._server.dispatch(scope_json, receive_json)
-
-        # Parse response events
-        response_events = json.loads(response_json)
-
-        # Send events to the ASGI client (converting from Rust format)
-        for event in self._convert_send_events(response_events):
-            await send(event)
-
-    def _convert_receive_events(self, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Convert Python ASGI receive events to Rust format."""
-        converted = []
-        for event in events:
-            if event.get("type") == "http.request":
-                body = event.get("body", b"")
-                if isinstance(body, str):
-                    body = body.encode("utf-8")
-                converted.append({
-                    "RequestBody": {
-                        "body": list(body),
-                        "more_body": event.get("more_body", False),
-                    }
-                })
-            else:
-                # Pass through other event types
-                converted.append(event)
-        return converted
-
-    def _convert_send_events(self, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Convert Rust-format send events to standard ASGI format."""
-        converted = []
-        for event in events:
-            if "ResponseStart" in event:
-                data = event["ResponseStart"]
-                headers = [
-                    (k.encode("utf-8") if isinstance(k, str) else k,
-                     v.encode("utf-8") if isinstance(v, str) else v)
-                    for k, v in data.get("headers", [])
-                ]
-                converted.append({
-                    "type": "http.response.start",
-                    "status": data["status"],
-                    "headers": headers,
-                })
-            elif "ResponseBody" in event:
-                data = event["ResponseBody"]
-                body = data.get("body", [])
-                converted.append({
-                    "type": "http.response.body",
-                    "body": bytes(body) if isinstance(body, list) else body,
-                    "more_body": data.get("more_body", False),
-                })
-            else:
-                converted.append(event)
-        return converted
+        headers = [
+            (
+                k.encode("utf-8") if isinstance(k, str) else k,
+                v.encode("utf-8") if isinstance(v, str) else v,
+            )
+            for k, v in json.loads(headers_json)
+        ]
+        await send({"type": "http.response.start", "status": status, "headers": headers})
+        await send({"type": "http.response.body", "body": resp_body, "more_body": False})
 
     def openapi_schema(self) -> dict[str, Any]:
         """Get the OpenAPI schema for this API.

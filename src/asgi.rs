@@ -217,6 +217,64 @@ impl RustacAsgiApp {
             message: error.to_string(),
         })
     }
+
+    /// Dispatches a request from raw scope JSON + body bytes.
+    ///
+    /// Returns `(status, headers_json, body_bytes)` where `body_bytes` are the
+    /// raw response bytes with no JSON encoding — avoids the list-of-ints
+    /// overhead of `dispatch_events_json` for large payloads.
+    ///
+    /// `scope_json` should encode only the standard ASGI HTTP fields
+    /// (`method`, `path`, `query_string`, `headers`). The `body` argument
+    /// carries the full request body bytes directly.
+    pub async fn dispatch_raw(
+        &self,
+        scope_json: &str,
+        body: Vec<u8>,
+    ) -> Result<(u16, String, Vec<u8>)> {
+        let scope: AsgiHttpScope =
+            serde_json::from_str(scope_json).map_err(|error| Error::JsonCodec {
+                context: "dispatch_raw.scope",
+                message: error.to_string(),
+            })?;
+        let request = AsgiHttpRequest {
+            method: scope.method,
+            path: scope.path,
+            query_string: scope.query_string,
+            headers: scope.headers,
+            body,
+        };
+        let http_request = request.into_http_request_streaming()?;
+        let response = self
+            .router
+            .clone()
+            .oneshot(http_request)
+            .await
+            .expect("router service should be infallible");
+        let status = response.status().as_u16();
+        let headers: Vec<(String, String)> = response
+            .headers()
+            .iter()
+            .filter_map(|(name, value)| {
+                value
+                    .to_str()
+                    .ok()
+                    .map(|v| (name.as_str().to_string(), v.to_string()))
+            })
+            .collect();
+        let headers_json =
+            serde_json::to_string(&headers).map_err(|error| Error::JsonCodec {
+                context: "dispatch_raw.headers",
+                message: error.to_string(),
+            })?;
+        let mut body_bytes: Vec<u8> = Vec::new();
+        let mut stream = response.into_body().into_data_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk?;
+            body_bytes.extend_from_slice(&chunk);
+        }
+        Ok((status, headers_json, body_bytes))
+    }
 }
 
 /// A simplified ASGI-style HTTP request.
