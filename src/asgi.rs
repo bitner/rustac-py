@@ -17,6 +17,23 @@ use std::str::FromStr;
 use thiserror::Error;
 use tower::ServiceExt;
 
+/// Configuration for the STAC backend.
+#[derive(Clone, Debug)]
+pub enum BackendConfig {
+    /// In-memory backend with no data.
+    Memory,
+    /// DuckDB backend pointing to a stac-geoparquet file.
+    Duckdb { href: String },
+    /// pgstac backend with a PostgreSQL connection string.
+    Pgstac { connection_string: String },
+}
+
+impl Default for BackendConfig {
+    fn default() -> Self {
+        BackendConfig::Memory
+    }
+}
+
 /// A convenience wrapper around a mounted rustac router and metadata useful for
 /// Python bindings.
 #[derive(Clone, Debug)]
@@ -30,8 +47,48 @@ impl RustacAsgiApp {
     /// Creates a new ASGI app with a MemoryBackend.
     pub fn new(root_href: &str) -> Result<Self> {
         let backend = stac_server::MemoryBackend::new();
-        let api = stac_server::Api::new(backend, root_href)?;
+        let api = stac_server::Api::new(backend, root_href)
+            .map_err(|e| Error::Backend {
+                context: "Api::new (memory)",
+                message: e.to_string(),
+            })?;
         Self::from_api(api)
+    }
+
+    /// Creates a new ASGI app with the given backend configuration.
+    /// Supports DuckDB and pgstac backends which require async initialization.
+    pub async fn with_backend(root_href: &str, backend: BackendConfig) -> Result<Self> {
+        match backend {
+            BackendConfig::Memory => Self::new(root_href),
+            BackendConfig::Duckdb { ref href } => {
+                let backend = stac_server::DuckdbBackend::new(href)
+                    .await
+                    .map_err(|e: stac_server::Error| Error::Backend {
+                        context: "DuckdbBackend::new",
+                        message: e.to_string(),
+                    })?;
+                let api = stac_server::Api::new(backend, root_href)
+                    .map_err(|e| Error::Backend {
+                        context: "Api::new (duckdb)",
+                        message: e.to_string(),
+                    })?;
+                Self::from_api(api)
+            }
+            BackendConfig::Pgstac { ref connection_string } => {
+                let backend = stac_server::PgstacBackend::new_from_stringlike(connection_string)
+                    .await
+                    .map_err(|e: stac_server::Error| Error::Backend {
+                        context: "PgstacBackend::new_from_stringlike",
+                        message: e.to_string(),
+                    })?;
+                let api = stac_server::Api::new(backend, root_href)
+                    .map_err(|e| Error::Backend {
+                        context: "Api::new (pgstac)",
+                        message: e.to_string(),
+                    })?;
+                Self::from_api(api)
+            }
+        }
     }
 
     /// Builds an ASGI app wrapper from an existing `stac_server::Api`.
@@ -289,9 +346,14 @@ pub enum Error {
         message: String,
     },
 
-    /// An error from stac-server.
-    #[error("stac-server error: {0}")]
-    StacServer(#[from] stac_server::Error),
+    /// Backend initialization or operation failed.
+    #[error("backend error ({context}): {message}")]
+    Backend {
+        /// Operation context where the failure happened.
+        context: &'static str,
+        /// Backend error message.
+        message: String,
+    },
 }
 
 /// A crate-specific result type for ASGI adapter operations.

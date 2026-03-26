@@ -1,0 +1,13 @@
+[build]
+# DUCKDB_DOWNLOAD_LIB=1 tells libduckdb-sys to download DuckDB v1.4.4 (matching
+# libduckdb-sys version) rather than link against the system /usr/local/lib/libduckdb.so
+# which is a dev build (v1.6.0-dev) incompatible with extension downloads.
+# The download build path in libduckdb-sys also emits -rpath so the runtime
+# loader finds the correct library automatically.
+rustflags = []
+
+[target.x86_64-unknown-linux-gnu]
+rustflags = []
+
+[env]
+DUCKDB_DOWNLOAD_LIB = "1"

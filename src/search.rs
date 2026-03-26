@@ -389,7 +389,7 @@ pub fn build<'py>(
             StringOrDict::Dict(json) => pythonize::depythonize(&json)
                 .map_err(PyErr::from)
                 .and_then(|json| {
-                    Geometry::from_json_object(json)
+                    serde_json::from_value::<Geometry>(Value::Object(json))
                         .map_err(|err| PyValueError::new_err(err.to_string()))
                 }),
             StringOrDict::String(s) => s

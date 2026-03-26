@@ -2812,9 +2812,6 @@ duckdb-extensions = [
 ]
 
 [package.dev-dependencies]
-build = [
-    { name = "hatchling" },
-]
 dev = [
     { name = "geopandas" },
     { name = "maturin" },
@@ -2856,7 +2853,6 @@ requires-dist = [
 provides-extras = ["arrow", "duckdb-extensions"]
 
 [package.metadata.requires-dev]
-build = [{ name = "hatchling", specifier = ">=1.29.0" }]
 dev = [
     { name = "geopandas", specifier = ">=1.0.1" },
     { name = "maturin", specifier = ">=1.7.4" },

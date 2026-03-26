@@ -20,7 +20,7 @@ duckdb = { git = "https://github.com/gadomski/duckdb-rs", branch = "arrow-v58", 
 futures-core = "0.3.32"
 futures-util = "0.3.32"
 geoarrow-schema = "0.7.0"
-geojson = "0.24.1"
+geojson = "1.0.0"
 object_store = { version = "0.13.1", features = ["gcp", "aws", "azure", "http"] }
 openssl = { version = "0.10", features = ["vendored"], optional = true }
 parquet = "58.0.0"
@@ -52,3 +52,10 @@ cargo-lock = "11"
 geoparquet = { git = "https://github.com/geoarrow/geoarrow-rs", branch = "arrow-58" }
 geoarrow-array = { git = "https://github.com/geoarrow/geoarrow-rs", branch = "arrow-58" }
 geoarrow-schema = { git = "https://github.com/geoarrow/geoarrow-rs", branch = "arrow-58" }
+
+[patch."https://github.com/stac-utils/rustac"]
+rustac = { path = "../rustac/crates/cli" }
+stac = { path = "../rustac/crates/core" }
+stac-duckdb = { path = "../rustac/crates/duckdb" }
+stac-io = { path = "../rustac/crates/io" }
+stac-server = { path = "../rustac/crates/server" }
