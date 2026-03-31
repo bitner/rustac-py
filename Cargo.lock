@@ -534,6 +534,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "axum_asgi_bridge"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "futures-util",
+ "http-body-util",
+ "pyo3",
+ "pyo3-async-runtimes",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "tokio",
+ "tower",
+]
+
+[[package]]
 name = "base64"
 version = "0.22.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3978,8 +3994,7 @@ dependencies = [
 name = "rustac-py"
 version = "0.9.8"
 dependencies = [
- "axum",
- "bytes",
+ "axum_asgi_bridge",
  "cargo-lock",
  "clap",
  "duckdb",
@@ -4005,7 +4020,6 @@ dependencies = [
  "stac-server",
  "thiserror 2.0.18",
  "tokio",
- "tower",
  "tracing",
 ]
 
